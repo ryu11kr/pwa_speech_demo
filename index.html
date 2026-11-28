@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1769aa">
+<title>PWA 실시간 음성 받아쓰기 테스트</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17202a;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif}
+main{max-width:680px;margin:0 auto;padding:24px 16px}h1{font-size:23px;margin:8px 0}
+p{line-height:1.65;color:#526171}.panel{background:#fff;border:1px solid #dce4ed;border-radius:18px;padding:18px;margin-top:16px}
+.status{font-size:14px;color:#526171;margin:12px 0}#output{min-height:210px;white-space:pre-wrap;line-height:1.8;font-size:18px;padding:16px;background:#f7f9fc;border:1px solid #e1e8f0;border-radius:12px}
+#interim{color:#8492a2;white-space:pre-wrap;line-height:1.8;font-size:17px}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+button{border:0;border-radius:12px;padding:14px 18px;font-size:16px;font-weight:700;cursor:pointer}#start{background:#1769aa;color:white;flex:1}
+#stop{background:#263746;color:white;flex:1}#clear{background:#e8edf3;color:#263646}button:disabled{opacity:.45}
+small{display:block;color:#687787;line-height:1.65;margin-top:12px}.good{color:#147d45}.bad{color:#bd3030}
+</style>  
+</head>
+<body>
+<main>
+<h1>실시간 음성 받아쓰기 테스트</h1>
+<p>마이크 시작을 누르고 한국어로 말해 보세요. 인식된 문장이 말하는 동안 화면에 표시됩니다.</p>
+<section class="panel">
+<strong>음성 메모</strong>
+<div id="status" class="status">대기 중 · HTTPS 주소에서 실행하세요.</div>
+<div id="output" aria-live="polite">인식된 텍스트가 여기에 표시됩니다.</div>
+<div id="interim"></div>
+<div class="actions">
+<button id="start">🎙 마이크 시작</button>
+<button id="stop" disabled>■ 종료</button>
+<button id="clear">지우기</button>
+</div>
+<small>브라우저의 Web Speech API를 사용하는 테스트입니다. 기기·브라우저·네트워크에 따라 지원 여부가 다르며, 음성인식 자체가 브라우저에서 차단될 수도 있습니다.</small>
+</section>
+<section class="panel">
+<strong>환경 진단</strong>
+<div id="diagnostics" class="status"></div>
+<small>마이크 권한 확인과 음성인식 시작을 따로 시도합니다. 마이크 권한이 허용되어도 브라우저 음성인식 서비스가 거부할 수 있습니다.</small>
+</section>
+</main>
+<script>
+(() => {
+ const $ = id => document.getElementById(id);
+ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+ let rec = null, active = false, finalText = '', restartAfterEnd = false;
+ $('diagnostics').textContent =
+   'HTTPS 보안 연결: ' + (window.isSecureContext ? '가능' : '아님') +
+   ' / 음성인식 API: ' + (SR ? '감지됨' : '감지되지 않음') +
+   ' / 브라우저: ' + navigator.userAgent;
+ function setStatus(s, cls=''){ $('status').textContent=s; $('status').className='status '+cls; }
+ function render(){ $('output').textContent=finalText || '인식된 텍스트가 여기에 표시됩니다.'; }
+ function stopUI(){ active=false; restartAfterEnd=false; $('start').disabled=false; $('stop').disabled=true; $('interim').textContent=''; }
+ function beginRecognition(){
+   if(!SR){setStatus('이 브라우저는 Web Speech API를 지원하지 않습니다.','bad');stopUI();return;}
+   rec = new SR();
+   rec.lang='ko-KR'; rec.continuous=true; rec.interimResults=true;
+   rec.onstart=()=>{active=true;$('start').disabled=true;$('stop').disabled=false;setStatus('● 듣는 중 — 편하게 말하세요.','good');};
+   rec.onresult=e=>{
+     let interim='';
+     for(let i=e.resultIndex;i<e.results.length;i++){
+       const phrase=e.results[i][0].transcript;
+       if(e.results[i].isFinal) finalText += (finalText ? ' ' : '') + phrase;
+       else interim += phrase;
+     }
+     render(); $('interim').textContent=interim;
+   };
+   rec.onerror=e=>{
+     const messages={
+       'not-allowed':'음성인식 서비스가 권한을 거부했습니다(not-allowed). 사이트 마이크 권한이 허용되어 있어도 음성인식 엔진이 별도로 거부할 수 있습니다.',
+       'service-not-allowed':'브라우저 또는 기기에서 음성인식 서비스를 허용하지 않았습니다.',
+       'no-speech':'음성이 감지되지 않았습니다.',
+       'network':'음성인식 서비스 연결 중 네트워크 오류가 발생했습니다.',
+       'audio-capture':'마이크 입력을 사용할 수 없습니다.'
+     };
+     setStatus(messages[e.error] || ('음성인식 오류: '+e.error),'bad');
+   };
+   rec.onend=()=>{
+     if(restartAfterEnd){restartAfterEnd=false;try{beginRecognition();}catch(err){stopUI();}}
+     else stopUI();
+   };
+   try{rec.start();}catch(err){setStatus('음성인식 시작 실패: '+err.message,'bad');stopUI();}
+ }
+ $('start').addEventListener('click', async ()=>{
+   if(active)return;
+   if(!window.isSecureContext){setStatus('HTTPS가 아닌 주소입니다. Vercel 또는 Cloudflare HTTPS 주소로 접속하세요.','bad');return;}
+   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+     setStatus('이 브라우저에서 마이크 권한 API를 사용할 수 없습니다.','bad');return;
+   }
+   try{
+     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+     stream.getTracks().forEach(t=>t.stop());
+     setStatus('마이크 접근 성공. 이제 음성인식을 시작합니다.');
+     beginRecognition();
+   }catch(err){
+     setStatus('마이크 접근 실패: '+err.name+' — 브라우저 사이트 권한과 기기 권한을 확인하세요.','bad');
+   }
+ });
+ $('stop').addEventListener('click',()=>{
+   restartAfterEnd=false;
+   if(rec){try{rec.stop();}catch(e){}}
+   stopUI();setStatus('녹음 종료');
+ });
+ $('clear').addEventListener('click',()=>{finalText='';render();$('interim').textContent='';});
+})();
+</script>
+</body>
+</html>
